@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -285,6 +286,71 @@ class LevelGapTests(unittest.TestCase):
     def test_move_rejects_finer_parent(self):
         self.run_board("add", "spot4", "--level", "point", "--parent", "A ST 100")
         self.run_board("move", "A ST 100", "--parent", "spot4", ok=False)
+
+
+class UnverifiedRows(unittest.TestCase):
+    """A table row marked unverified must not strongly promote one place and demote the others."""
+    PLATES = {"_meta": {"kind": "plate", "source": ["test"], "fetched": "2026-11-19", "license": "CC0", "key_pattern": "^[A-Z]{3}"},
+              "entries": {"UKA": [{"admin1": "Maranhão", "unverified": True}],
+                          "ABC": [{"admin1": "São Paulo"}],
+                          "MIX": [{"admin1": "Ceará"}, {"admin1": "Maranhão", "unverified": True}],
+                          "DUP": [{"admin1": "Ceará", "unverified": True}, {"admin1": "Ceará", "admin2": "Fortaleza"}]}}
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        pack = self.root / "packs" / "qq"
+        (pack / "data").mkdir(parents=True)
+        manifest = {"code": "QQ", "name": "Testland", "names": ["Testland"], "status": "community", "docs": ["clues.md"],
+                    "admin_levels": {"4": "admin1", "8": "admin2"}, "lookups": {"plate": {"file": "data/plates.json"}}}
+        (pack / "region.json").write_text(json.dumps(manifest), encoding="utf-8")
+        (pack / "data" / "plates.json").write_text(json.dumps(self.PLATES, ensure_ascii=False), encoding="utf-8")
+        (pack / "clues.md").write_text("# Testland\n", encoding="utf-8")
+        (pack / "tests.json").write_text("[]", encoding="utf-8")
+        self.env = {**os.environ, "GEO_SLEUTH_REGIONS": str(self.root / "packs"), "PYTHONUTF8": "1"}
+        self.path = self.root / "board.json"
+        self.board("init", "--photo", "photo.jpg")
+        self.board("country", "qq")
+
+    def board(self, *args):
+        r = subprocess.run([sys.executable, str(SCRIPTS / "board.py"), "--board", str(self.path), *args],
+                           cwd=self.root, capture_output=True, text=True, encoding="utf-8", env=self.env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        return r
+
+    def apply(self, value, *extra):
+        return self.board("apply", "--kind", "plate", "--value", value, *extra)
+
+    def lrs(self, kid):
+        b = json.loads(self.path.read_text(encoding="utf-8"))
+        return {e["candidate"].split(" (")[0]: e["lr"] for e in b["evidence"] if e["clue"] == kid}
+
+    def test_an_unverified_row_cannot_strongly_promote_one_state_or_demote_the_others(self):
+        # The reviewer's case: UKA1B23 on a board with São Paulo as another candidate gave Maranhão 20 and São Paulo 0.05
+        self.apply("ABC1D23")
+        r = self.apply("UKA1B23")
+        self.assertEqual(self.lrs("K2"), {"Maranhão": 2, "São Paulo": 0.5})
+        self.assertIn("unverified", r.stdout)
+        self.assertIn("--trust-unverified", r.stdout)
+
+    def test_trust_unverified_gives_the_old_weights(self):
+        self.apply("ABC1D23")
+        self.apply("UKA1B23", "--trust-unverified")
+        self.assertEqual(self.lrs("K2"), {"Maranhão": 20, "São Paulo": 0.05})
+
+    def test_verified_rows_keep_the_full_weight(self):
+        self.apply("UKA1B23")
+        self.apply("ABC1D23")
+        self.assertEqual(self.lrs("K2"), {"São Paulo": 20, "Maranhão": 0.05})
+
+    def test_each_place_takes_its_strongest_row_and_others_are_demoted_only_weakly(self):
+        self.apply("ABC1D23")
+        self.apply("MIX1234")                        # Ceará verified, Maranhão unverified
+        self.assertEqual(self.lrs("K2"), {"Ceará": 20, "Maranhão": 2, "São Paulo": 0.5})
+        self.apply("DUP1234")                        # Ceará named by an unverified row and a verified one
+        lr = self.lrs("K3")
+        self.assertEqual((lr["Ceará"], lr["Fortaleza"], lr["São Paulo"]), (20, 20, 0.5))
 
 
 if __name__ == "__main__":

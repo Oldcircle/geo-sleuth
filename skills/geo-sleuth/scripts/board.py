@@ -67,6 +67,9 @@ HERE = Path(__file__).parent
 # uv run writes its own path into the UV env var: call child scripts with it, so uv is found even when it isn't on PATH (e.g. just installed, terminal not reopened)
 UV = os.environ.get("UV") or "uv"
 LEVELS = ["country", "admin1", "admin2", "city", "district", "area", "road", "point"]
+# A lookup row its table marks unverified (the table's sources don't back it) is weak evidence whatever --lr says: at most this
+# likelihood ratio for the places it names, and no stronger than its inverse against the others (apply --trust-unverified: old weights)
+UNVERIFIED_LR = 2.0
 LEVEL_LABEL = {"country": "country", "admin1": "province/state", "admin2": "prefecture/county", "city": "city",
                "district": "district", "area": "area", "road": "road", "point": "point"}
 # Candidates with extent: exclusion scope must be <= evidence scope. Looking at one point on a road/area and excluding the whole of it is a mistake that recurred twice
@@ -1030,33 +1033,41 @@ def cmd_apply(args, p: Path) -> None:
         _save(p, b)
         return
     lr = args.lr
-    touched: dict[tuple[str, str], None] = {}
+    # Rows the table marks unverified may name the wrong place: they promote by at most UNVERIFIED_LR, and while any is among
+    # the matches, the other candidates are demoted by at most its inverse
+    weak = min(lr, UNVERIFIED_LR)
+    unverified = 0 if args.trust_unverified else sum(1 for m in matches if m.get("unverified"))
+    capped = bool(unverified) and weak < lr
+    lr_against = weak if unverified else lr
+    touched: dict[tuple[str, str], float] = {}
     why = f"lookup {args.kind}={args.value}"
 
-    def hit(lv: str, cname: str) -> None:
+    def hit(lv: str, cname: str, row_lr: float) -> None:
         lv = b["candidates"][cname]["level"]   # an existing candidate keeps its level (children may have recorded a prefecture as district)
-        if (lv, cname) in touched:   # one piece of evidence per place, however many table rows name it
-            return
-        touched[(lv, cname)] = None
-        _put_evidence(b, {"clue": kid, "candidate": cname, "lr": lr,
-                          "why": why, "file": args.file or "", "cmd": f"clues.py lookup {args.kind} {args.value}"})
+        # one piece of evidence per place, however many table rows name it: the strongest of those rows
+        touched[(lv, cname)] = max(touched.get((lv, cname), row_lr), row_lr)
 
     for m in matches:
+        row_lr = weak if m.get("unverified") and not args.trust_unverified else lr
         code = m.get("country_code")
         if not code:   # global tables: country level only
             if m.get("country"):
-                hit("country", _ensure(b, "country", m["country"], None, None, None, f"from lookup {args.kind}"))
+                hit("country", _ensure(b, "country", m["country"], None, None, None, f"from lookup {args.kind}"), row_lr)
             continue
         ck = _country_key(b, m)
         if ck:   # only when countries are already being compared; a single-country board isn't given a country row
-            hit("country", ck)
+            hit("country", ck, row_lr)
         parent = None
         for lv in ("admin1", "admin2", "city", "district"):
             name = m.get(lv)
             if not name:
                 continue
-            hit(lv, _ensure(b, lv, name, parent, code, regions.cid(code, m, upto=lv), f"from lookup {args.kind}"))
+            hit(lv, _ensure(b, lv, name, parent, code, regions.cid(code, m, upto=lv), f"from lookup {args.kind}"), row_lr)
             parent = name
+    for (lv, cname), row_lr in touched.items():
+        _put_evidence(b, {"clue": kid, "candidate": cname, "lr": row_lr,
+                          "why": why if row_lr == lr else f"{why} (the table marks this row unverified: likelihood ratio at most {weak:g})",
+                          "file": args.file or "", "cmd": f"clues.py lookup {args.kind} {args.value}"})
     # Finest place each match names: candidates inside it (a district of a pointed-to city) aren't "elsewhere"
     leaves = {_norm(next((m[lv] for lv in ("district", "city", "admin2", "admin1", "country") if m.get(lv)), "")) for m in matches}
     # Other non-excluded candidates at the same level: against, but not excluded (lookups have exceptions too: out-of-town vehicles,
@@ -1082,13 +1093,23 @@ def cmd_apply(args, p: Path) -> None:
         for k, c in b["candidates"].items():
             if c["level"] == lv and (lv, k) not in touched and c.get("status") != "excluded" and _norm(c.get("parent") or "") not in leaves \
                     and covered(k, c):
-                _put_evidence(b, {"clue": kid, "candidate": k, "lr": 1 / lr,
-                                  "why": f"lookup {args.kind}={args.value} doesn't point here", "file": "", "cmd": ""})
+                _put_evidence(b, {"clue": kid, "candidate": k, "lr": 1 / lr_against,
+                                  "why": f"lookup {args.kind}={args.value} doesn't point here"
+                                         + (f" (the table marks {unverified} of its rows unverified: at most 1/{weak:g} against)" if capped else ""),
+                                  "file": "", "cmd": ""})
     b["clues"][kid]["used"] = True
     _log(b, f"apply {args.kind}={args.value} → {[n for _, n in touched]}")
     _save(p, b)
     countries = sorted({m.get("country_code") for m in matches if m.get("country_code")})
-    print(f"{kid}: {args.kind}={args.value} → {', '.join(n for _, n in sorted(touched))} (likelihood ratio {lr:g}; others at the same level 1/{lr:g}, not excluded)"
+    if capped:
+        if unverified == len(matches):
+            weights = f"likelihood ratio {weak:g}, because the table marks {'this row' if unverified == 1 else 'every row'} unverified"
+        else:
+            weights = f"likelihood ratio {lr:g}, and {weak:g} for the {unverified} of {len(matches)} rows the table marks unverified"
+        weights += f"; others at the same level 1/{weak:g}, not excluded; --trust-unverified gives unverified rows the full --lr {lr:g}"
+    else:
+        weights = f"likelihood ratio {lr:g}; others at the same level 1/{lr:g}, not excluded"
+    print(f"{kid}: {args.kind}={args.value} → {', '.join(n for _, n in sorted(touched))} ({weights})"
           + (f"\n  Matches in several countries ({', '.join(countries)}): all kept as hypotheses. If the country is known, `board.py country <cc>` and re-apply." if len(countries) > 1 else ""))
     if d.get("note") and len(countries) <= 1:
         print(f"  Note: {d['note'][:300]}")
@@ -1197,6 +1218,9 @@ def main() -> None:
     ap_.add_argument("--clue", help="id of an already recorded clue; if omitted, a new read clue is created")
     ap_.add_argument("--file", help="zoomed image the text was read from")
     ap_.add_argument("--lr", type=float, default=20.0)
+    ap_.add_argument("--trust-unverified", action="store_true",
+                     help=f"give table rows marked unverified the full --lr, as before (default: at most {UNVERIFIED_LR:g} for the places "
+                          f"they name, and while any is among the matches, at most 1/{UNVERIFIED_LR:g} against the other candidates)")
 
     mv = sub.add_parser("move", help="put a candidate under another candidate (e.g. a point under its road); evidence stays with it")
     mv.add_argument("name")
