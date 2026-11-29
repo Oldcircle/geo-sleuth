@@ -312,6 +312,22 @@ def cmd_route(args) -> dict:
     return {f"R{i}": p for i, p in enumerate(pts)}
 
 
+def _grid_cells(p0, p1, size: float) -> list[tuple[int, int]]:
+    """Every size x size grid cell the segment p0-p1 passes through, not only the cells of its two ends:
+    a segment longer than a cell (a straight stretch of railway or power line often has nodes a kilometre apart) crosses cells between them."""
+    (x0, y0), (x1, y1) = sorted((p0, p1))
+    cells = []
+    for cx in range(int(x0 // size), int(x1 // size) + 1):
+        xa, xb = max(x0, cx * size), min(x1, (cx + 1) * size)
+        if x1 == x0:
+            ya, yb = y0, y1
+        else:
+            ya, yb = y0 + (y1 - y0) * (xa - x0) / (x1 - x0), y0 + (y1 - y0) * (xb - x0) / (x1 - x0)
+        lo, hi = min(ya, yb) - 1e-6, max(ya, yb) + 1e-6
+        cells += [(cx, cy) for cy in range(int(lo // size), int(hi // size) + 1)]
+    return cells
+
+
 def cmd_intersect(args) -> dict:
     """Crossing points of two kinds of linear features (railway × power line, river × road ...), optionally requiring B to bend beyond the crossing (angle tower, river bend)."""
     pre, sc = _scope(args)
@@ -333,8 +349,9 @@ def cmd_intersect(args) -> dict:
     for el in A:
         pts = [pr(g) for g in el["geometry"]]
         for s0, s1 in zip(pts, pts[1:]):
-            for c in {(int(s0[0] // 500), int(s0[1] // 500)), (int(s1[0] // 500), int(s1[1] // 500))}:
-                cells.setdefault(c, []).append((s0, s1, el))
+            seg = (s0, s1, el)
+            for c in _grid_cells(s0, s1, 500):
+                cells.setdefault(c, []).append(seg)
 
     def cross(p1, p2, p3, p4):
         d = (p2[0] - p1[0]) * (p4[1] - p3[1]) - (p2[1] - p1[1]) * (p4[0] - p3[0])
@@ -376,8 +393,13 @@ def cmd_intersect(args) -> dict:
     for el in B:
         pts = [pr(g) for g in el["geometry"]]
         for s0, s1 in zip(pts, pts[1:]):
-            for c in {(int(s0[0] // 500), int(s0[1] // 500)), (int(s1[0] // 500), int(s1[1] // 500))}:
-                for a0, a1, ael in cells.get(c, []):
+            tried = set()
+            for c in _grid_cells(s0, s1, 500):
+                for seg in cells.get(c, []):
+                    if id(seg) in tried:
+                        continue
+                    tried.add(id(seg))
+                    a0, a1, ael = seg
                     x = cross(a0, a1, s0, s1)
                     if not x:
                         continue
