@@ -287,5 +287,44 @@ class LevelGapTests(unittest.TestCase):
         self.run_board("move", "A ST 100", "--parent", "spot4", ok=False)
 
 
+class AdminSuffixNormalizationTests(unittest.TestCase):
+    """A trailing administrative suffix is stripped whole, once. `str.rstrip` takes a character set, so it also
+    stripped the character in front of the suffix: 沙市区 became 沙, and 西市区 became 西 and collided with 西区."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.root = Path(self.tmp.name)
+        self.path = self.root / "board.json"
+        run = CorridorPendingTests.run_board
+        self.run_board = lambda *a, ok=True: run(self, *a, ok=ok)
+        self.run_board("init", "--photo", "photo.jpg")
+
+    def candidates(self):
+        return set(json.loads(self.path.read_text(encoding="utf-8"))["candidates"])
+
+    def test_one_trailing_suffix_is_stripped_and_the_name_kept(self):
+        for name, expected in (("沙市区", "沙市"), ("西市区", "西市"), ("市中区", "市中"),
+                               ("朝阳区", "朝阳"), ("无锡市", "无锡"), ("鼓楼区", "鼓楼")):
+            with self.subTest(name=name):
+                self.assertEqual(board._norm(name), expected)
+
+    def test_the_longest_suffix_is_taken_whole(self):
+        for name, expected in (("新疆维吾尔自治区", "新疆维吾尔"), ("内蒙古自治区", "内蒙古"),
+                               ("香港特别行政区", "香港"), ("克孜勒苏柯尔克孜自治州", "克孜勒苏柯尔克孜")):
+            with self.subTest(name=name):
+                self.assertEqual(board._norm(name), expected)
+
+    def test_districts_differing_only_by_the_suffix_stay_apart(self):
+        self.assertNotEqual(board._norm("西市区"), board._norm("西区"))
+        self.assertNotEqual(board._norm("东市区"), board._norm("东区"))
+        self.assertNotEqual(board._norm("市区"), board._norm("自治区"))
+
+    def test_board_keeps_both_districts(self):
+        self.run_board("add", "西区", "--level", "district")
+        self.run_board("add", "西市区", "--level", "district")
+        self.assertEqual(self.candidates(), {"西区", "西市区"})
+
+
 if __name__ == "__main__":
     unittest.main()
