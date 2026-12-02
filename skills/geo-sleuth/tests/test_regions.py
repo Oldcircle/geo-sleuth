@@ -126,6 +126,15 @@ class BundledPacks(unittest.TestCase):
             self.assertNotIn("Toshkent", lr)
             self.assertNotIn("Samarqand", lr)
 
+    def test_uz_board_next_prints_maktab_tip(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            board = Path(tmpdir) / "board.json"
+            run("board.py", "--board", str(board), "init", "--photo", "x.jpg", "--country", "uz")
+            run("board.py", "--board", str(board), "add", "Toshkent", "Samarqand", "--level", "admin1")
+            r = run("board.py", "--board", str(board), "next")
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn("maktab", r.stdout)
+
 
 class MixedFormatPacks(unittest.TestCase):
     """Status when an installed pack couldn't be searched: that is a lookup error, not a format verdict about the value."""
