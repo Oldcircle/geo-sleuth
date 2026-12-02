@@ -52,5 +52,49 @@ class BuildingsNeighbors(unittest.TestCase):
         self.assertEqual(neighbor_counts(els, 200), [0, 0])
 
 
+def line(eid: int, tags: dict, pts: list[tuple[float, float]]) -> dict:
+    return {"type": "way", "id": eid, "tags": tags, "geometry": [{"lat": a, "lon": b} for a, b in pts]}
+
+
+def crossings(elements: list[dict]) -> dict:
+    args = argparse.Namespace(a='["railway"="rail"]', b='["power"="line"]', bend_min=0, bend_within="100:1000", bend_filter=False,
+                              rank_near=None, ring=None, cluster=100, proxy=None, cache=None, out=None)
+    with patch.object(osm, "_scope", lambda a: ("", "")), patch.object(osm, "run", lambda *a, **k: {"elements": elements}), contextlib.redirect_stdout(io.StringIO()):
+        return osm.cmd_intersect(args)
+
+
+class IntersectLongSegments(unittest.TestCase):
+    def test_crossing_in_a_cell_between_the_ends_of_a_long_segment_is_found(self):
+        # OSM maps a straight railway with a node every kilometre or two, so the crossing sits in a 500 m cell that holds neither end
+        for lat in (-30.0, 0.0, 37.9, 60.0):
+            kx = 111320 * math.cos(math.radians(lat))
+            for lon in (95.0, 95.00123, 95.00311, 95.00417):
+                rail = line(1, {"railway": "rail"}, [(lat, lon), (lat, lon + 1400 / kx)])
+                tower = line(2, {"power": "line"}, [(lat - 150 / 110540, lon + 700 / kx), (lat + 150 / 110540, lon + 700 / kx)])
+                found = crossings([rail, tower])
+                self.assertEqual(len(found), 1, (lat, lon))
+                (cross_lat, cross_lon), = found.values()
+                self.assertAlmostEqual(cross_lat, lat, places=5)
+                self.assertAlmostEqual(cross_lon, lon + 700 / kx, places=5)
+
+    def test_long_diagonal_segments_cross_once(self):
+        lat, lon = 37.9, 95.0
+        kx = 111320 * math.cos(math.radians(lat))
+        rail = line(1, {"railway": "rail"}, [(lat, lon), (lat + 3000 / 110540, lon + 3000 / kx)])
+        tower = line(2, {"power": "line"}, [(lat + 3000 / 110540, lon), (lat, lon + 3000 / kx)])
+        found = crossings([rail, tower])
+        self.assertEqual(len(found), 1)
+        (cross_lat, cross_lon), = found.values()
+        self.assertAlmostEqual(cross_lat, lat + 1500 / 110540, places=5)
+        self.assertAlmostEqual(cross_lon, lon + 1500 / kx, places=5)
+
+    def test_lines_that_do_not_cross_find_nothing(self):
+        lat, lon = 37.9, 95.0
+        kx = 111320 * math.cos(math.radians(lat))
+        rail = line(1, {"railway": "rail"}, [(lat, lon), (lat, lon + 1400 / kx)])
+        tower = line(2, {"power": "line"}, [(lat + 20 / 110540, lon + 700 / kx), (lat + 300 / 110540, lon + 700 / kx)])
+        self.assertEqual(crossings([rail, tower]), {})
+
+
 if __name__ == "__main__":
     unittest.main()
