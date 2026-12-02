@@ -213,18 +213,51 @@ def fetch_tile(image_id: str, zoom: int, x: int, y: int, cache: Path, proxy: str
         return None
 
 
+def _load_cached_meta(path: Path, panoid: str) -> dict | None:
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        heading = data.get("heading") if isinstance(data, dict) else None
+        if isinstance(heading, (int, float)) and not isinstance(heading, bool):
+            return {"id": panoid, "heading": float(heading)}
+    except (OSError, ValueError, TypeError):
+        pass
+    return None
+
+
+def _save_cached_meta(path: Path, panoid: str, meta: dict) -> None:
+    heading = meta.get("heading")
+    if not isinstance(heading, (int, float)) or isinstance(heading, bool):
+        return
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"id": meta.get("id", panoid), "heading": float(heading)}), encoding="utf-8")
+    except OSError:
+        pass
+
+
 def get_equirectangular(panoid: str, zoom: int = 3, cache: Path | None = None,
                         proxy: str | None = None) -> tuple[np.ndarray, dict] | None:
     """Fetch tiles and stitch into an equirectangular panorama image (numpy array)."""
     cdir = cache or CACHE_DIR
     cache_pano = cdir / f"pano_{panoid}_z{zoom}.jpg"
+    cache_meta = cdir / f"meta_{panoid}.json"
     if cache_pano.exists() and cache_pano.stat().st_size > 5000:
+        arr = None
         try:
             im = Image.open(cache_pano).convert("RGB")
-            meta = get_meta_by_id(panoid, proxy=proxy) or {"id": panoid, "heading": 0.0}
-            return np.array(im, dtype=np.uint8), meta
+            arr = np.array(im, dtype=np.uint8)
         except (OSError, ValueError):
-            pass
+            arr = None
+        if arr is not None:
+            meta = _load_cached_meta(cache_meta, panoid)
+            if meta is None:
+                meta = get_meta_by_id(panoid, proxy=proxy)
+                if not meta:
+                    return None
+                _save_cached_meta(cache_meta, panoid, meta)
+            return arr, meta
 
     meta = get_meta_by_id(panoid, proxy=proxy)
     if not meta:
@@ -276,6 +309,7 @@ def get_equirectangular(panoid: str, zoom: int = 3, cache: Path | None = None,
     try:
         cdir.mkdir(parents=True, exist_ok=True)
         canonical.save(cache_pano, quality=85)
+        _save_cached_meta(cache_meta, panoid, meta)
     except (OSError, ValueError):
         pass
 

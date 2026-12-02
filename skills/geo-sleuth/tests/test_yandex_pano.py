@@ -163,6 +163,48 @@ class YandexPanoTests(unittest.TestCase):
                     self.assertIsNotNone(cached_render)
                     self.assertEqual(cached_render.size, ok_render.size)
 
+    def test_warm_pano_cache_failed_meta_skips_render_and_retry_uses_real_heading(self):
+        panoid = "1487010902_804195183_23_1570679630"
+        # 1024x512 textured quadrant panorama (> 5 KB JPEG) so 0..90 deg is Red and 270..360 deg is Blue
+        W_eq, H_eq = 1024, 512
+        rng = np.random.default_rng(42)
+        noise = rng.integers(0, 25, size=(H_eq, W_eq, 3), dtype=np.uint8)
+        pano = np.zeros((H_eq, W_eq, 3), dtype=np.uint8)
+        pano[:, :256] = [220, 10, 10]      # 0..90 deg: Red
+        pano[:, 256:512] = [10, 220, 10]   # 90..180 deg: Green
+        pano[:, 512:768] = [10, 220, 220]  # 180..270 deg: Cyan
+        pano[:, 768:] = [10, 10, 220]      # 270..360 deg: Blue
+        pano = np.clip(pano.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cache_dir = Path(tmpdir)
+            cache_pano = cache_dir / f"pano_{panoid}_z3.jpg"
+            Image.fromarray(pano).save(cache_pano, quality=92)
+            self.assertGreater(cache_pano.stat().st_size, 5000)
+
+            # 1. Warm pano cache without saved heading + failed metadata lookup -> must skip render and not cache JPEG
+            with patch.object(yandex_pano, "get_meta_by_id", return_value=None):
+                failed_render = yandex_pano.render(panoid, heading=45, pitch=0, fov=60, cache=cache_dir)
+                self.assertIsNone(failed_render)
+                self.assertEqual(list(cache_dir.glob(f"{panoid}_*")), [])
+
+            # 2. Retry after metadata recovers with real heading=90 -> renders Blue (yaw = 45 - 90 = 315 deg), not Red (0 deg)
+            with patch.object(yandex_pano, "get_meta_by_id", return_value={"id": panoid, "heading": 90.0}):
+                ok_render = yandex_pano.render(panoid, heading=45, pitch=0, fov=60, cache=cache_dir)
+                self.assertIsNotNone(ok_render)
+                center_px = np.array(ok_render)[240, 320]
+                self.assertGreater(int(center_px[2]), 180)
+                self.assertLess(int(center_px[0]), 60)
+                self.assertEqual(len(list(cache_dir.glob(f"{panoid}_*"))), 1)
+
+            # 3. Persisted real heading lets a new uncached view render accurately even if metadata fails later
+            with patch.object(yandex_pano, "get_meta_by_id", return_value=None):
+                uncached_heading_render = yandex_pano.render(panoid, heading=135, pitch=0, fov=60, cache=cache_dir)
+                self.assertIsNotNone(uncached_heading_render)
+                center_px2 = np.array(uncached_heading_render)[240, 320]
+                self.assertGreater(int(center_px2[0]), 180)
+                self.assertLess(int(center_px2[2]), 60)
+
 
 if __name__ == "__main__":
     unittest.main()
