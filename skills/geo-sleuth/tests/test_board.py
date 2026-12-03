@@ -320,10 +320,28 @@ class AdminSuffixNormalizationTests(unittest.TestCase):
         self.assertNotEqual(board._norm("东市区"), board._norm("东区"))
         self.assertNotEqual(board._norm("市区"), board._norm("自治区"))
 
+    def test_a_short_name_ending_in_a_suffix_character_keeps_it(self):
+        # 沙市 is what 沙市区 is called; stripping 市 from it left 沙 and stopped it matching the stored name.
+        self.assertEqual(board._norm("沙市"), "沙市")
+        self.assertEqual(board._norm("沙市"), board._norm("沙市区"))
+
     def test_board_keeps_both_districts(self):
         self.run_board("add", "西区", "--level", "district")
         self.run_board("add", "西市区", "--level", "district")
         self.assertEqual(self.candidates(), {"西区", "西市区"})
+
+    def test_falsify_finds_a_district_by_its_short_name(self):
+        self.run_board("add", "荆州市", "--level", "city")
+        self.run_board("add", "沙市区", "--level", "district", "--parent", "荆州市")
+        self.run_board("falsify", "沙市", "--text", "check district boundary")
+        self.assertIn("falsify 沙市区", json.loads(self.path.read_text(encoding="utf-8"))["log"][-1])
+
+    def test_adding_a_district_by_its_short_name_is_a_duplicate(self):
+        self.run_board("add", "荆州市", "--level", "city")
+        self.run_board("add", "沙市区", "--level", "district", "--parent", "荆州市")
+        result = self.run_board("add", "沙市", "--level", "district", "--parent", "荆州市")
+        self.assertIn("Already have 沙市", result.stdout)
+        self.assertEqual(self.candidates(), {"荆州市", "沙市区"})
 
 
 if __name__ == "__main__":
