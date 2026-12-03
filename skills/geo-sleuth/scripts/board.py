@@ -86,8 +86,22 @@ CHEAP_OPS = [
 ]
 
 
+# Administrative suffixes, longest first so 特别行政区 is taken whole and a name is only stripped once.
+_ADMIN_SUFFIXES = ("特别行政区", "自治区", "自治州", "自治县", "市", "省", "区", "县")
+_MIN_STEM = 2   # no administrative unit is named with a single character
+
+
 def _norm(s: str) -> str:
-    return re.sub(r"[\s（）()]", "", s or "").rstrip("市省区县自治州自治县自治区特别行政区")
+    # str.rstrip takes a *set of characters*, not a suffix: it ate real name characters, so 沙市区 became 沙
+    # (and 西市区 became 西, colliding with 西区, which made the board drop one of two distinct districts).
+    # Strip the longest matching administrative suffix instead, exactly once: 沙市区 → 沙市, 新疆维吾尔自治区 → 新疆维吾尔.
+    # A name already written short can itself end in a suffix character (沙市 is the short form of 沙市区), so only strip
+    # when a name of at least two characters survives: otherwise 沙市 became 沙 and stopped matching 沙市区.
+    t = re.sub(r"[\s（）()]", "", s or "")
+    for suffix in _ADMIN_SUFFIXES:
+        if t.endswith(suffix) and len(t) - len(suffix) >= _MIN_STEM:
+            return t[:-len(suffix)]
+    return t
 
 
 def _clue_kind(kind: str) -> str:
