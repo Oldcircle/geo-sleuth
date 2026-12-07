@@ -306,6 +306,7 @@ flowchart LR
 | 多点反解机位：经纬度、高度、朝向、俯仰、横滚，附误差半径 | `pose.py` |
 | 方位角、距离、视线相交、对齐线、画框/遮挡检查、由等间距结构反解机位 | `geo.py` |
 | 证据图：卫星图 + 机位扇形 + 对比网格 | `evidence.py` |
+| 地图文件（QGIS、Google Earth 等 GIS）：答案 ± 半径、机位扇形、候选、天际线拟合（GeoJSON / KML） | `export.py` |
 
 案例 1 的几步（区域扫描、天际线批量打分、由桥墩间距反解机位）都已内置在 skill 里，对应子命令：`terrain.py scan / ridge / fit`、`imgprep.py piers`、`geo.py spacing`；按那张照片调好参数的案例脚本放在 `examples/rail-skyline-session/`。案例 2 的歪斜由 `terrain.py fit` 自己解（`--roll-max`，默认 1°），`examples/desert-roll-fix/` 可以复现修改前后。
 

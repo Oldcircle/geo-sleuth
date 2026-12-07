@@ -307,6 +307,7 @@ Twenty-odd scripts, one job each. The full table with data sources is in `skills
 | Multi-point camera pose: lat/lon, height, heading, pitch, roll, with error radius | `pose.py` |
 | Bearings, distances, line-of-sight intersections, alignment lines, frame/occlusion checks, camera position from evenly spaced structures | `geo.py` |
 | Evidence image: satellite tile + camera fan + comparison grid | `evidence.py` |
+| Map file for QGIS, Google Earth or any GIS: answer ± radius, camera wedge, candidates, skyline fits (GeoJSON / KML) | `export.py` |
 
 The steps from case 1 (region scan, batch skyline scoring, camera position from pier spacing) are built into the skill as subcommands: `terrain.py scan / ridge / fit`, `imgprep.py piers`, `geo.py spacing`; case scripts tuned to that photo are kept in `examples/rail-skyline-session/`. The tilt from case 2 is solved by `terrain.py fit` itself (`--roll-max`, default 1°); `examples/desert-roll-fix/` reproduces the before and after.
 
