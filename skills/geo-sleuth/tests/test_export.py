@@ -32,7 +32,7 @@ BOARD = {"candidates": {
     "D": {"level": "area", "parent": "X", "bbox": None, "prior": 1.0, "status": "open"}},
     "clues": {"K1": {"text": "tower", "status": "read", "used": True}},
     "evidence": [{"candidate": "A", "clue": "K1", "lr": 3.0, "why": "", "file": ""}]}
-FIT = {"params": {"photo": {"cx": 700}}, "clusters": [],
+FIT = {"params": {"photo": {"cx": 700}, "range_m": 5000}, "clusters": [],
        "cams": [{"cam": [40.1, 26.4], "H": 235.0, "f": 700.0, "f35": 30, "rms_px": 4.1, "total": 0.2, "name": "s"},
                 {"cam": [40.2, 26.5], "H": 10.0, "f": 1400.0, "f35": 60, "rms_px": 6.0, "total": 0.3, "name": "t"}]}
 
@@ -76,6 +76,9 @@ class ExportTest(unittest.TestCase):
         self.assertEqual(r["excluded"][0]["properties"]["why"], "tower not in frame")
         self.assertEqual([f["properties"]["rank"] for f in r["fit_camera"]], [1, 2])
         self.assertAlmostEqual(r["fit_view"][0]["properties"]["hfov"], 2 * math.degrees(math.atan(700 / 700)), places=1)
+        self.assertEqual(r["fit_view"][0]["properties"]["range_m"], 5000)       # the fit's own render range
+        far = max(geo.distance((40.1, 26.4), (y, x)) for x, y in r["fit_view"][0]["geometry"]["coordinates"][0])
+        self.assertAlmostEqual(far, 5000, delta=5)
 
     def test_kml_parses_with_folders(self):
         p = run(self.tmp, "--result", "result.json", "--spec", "spec.json", "--board", "board.json", "--out", "a.kml")

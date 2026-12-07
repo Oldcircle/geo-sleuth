@@ -156,16 +156,18 @@ def from_board(b: dict) -> list[dict]:
 def from_fit(fit: dict, top: int) -> list[dict]:
     clusters = fit.get("clusters") or []
     recs = [c["best"] for c in clusters if c.get("best")] if len(clusters) > 1 else fit.get("cams", [])
-    cx = (fit.get("params", {}).get("photo") or {}).get("cx")
+    params = fit.get("params", {})
+    cx = (params.get("photo") or {}).get("cx")
+    reach = float(params.get("range_m") or 3000)  # the distance the skyline was rendered to
     out = []
     for rank, r in enumerate(recs[:top], 1):
         cam = tuple(r["cam"])
         hfov = 2 * math.degrees(math.atan(cx / r["f"])) if cx and r.get("f") else None
         props = {"rank": rank, "heading": r.get("H"), "hfov": None if hfov is None else round(hfov, 1), "f35": r.get("f35"),
-                 "rms_px": r.get("rms_px"), "total": r.get("total"), "cluster": r.get("name") or None}
+                 "rms_px": r.get("rms_px"), "total": r.get("total"), "hit": r.get("hit"), "cluster": r.get("name") or None}
         out.append(feature("fit_camera", point(cam), name=f"fit #{rank}: {r.get('H')}°", **props))
         if hfov and r.get("H") is not None:
-            out.append(feature("fit_view", wedge(cam, float(r["H"]), hfov, 3000), name=f"fit #{rank} view", **props))
+            out.append(feature("fit_view", wedge(cam, float(r["H"]), hfov, reach), name=f"fit #{rank} view", range_m=round(reach), **props))
     return out
 
 

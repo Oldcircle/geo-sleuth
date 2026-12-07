@@ -31,6 +31,17 @@ Both commands pin the historical focal scales so that the comparison below is re
 
 Before the change, the true site is one of many with nearly equal scores. After it, every site improves a little, since each can absorb some tilt, but only the true site drops by about half, because most of its error was the tilt. The solved roll is about 1° (the printout's `roll`).
 
+## Open it in a GIS
+
+`export.py` turns the fit into a map file: every site's best camera position, ranked, with its view wedge out to the fit's render range (`--range`, 20 km here).
+
+```bash
+uv run $S/export.py --fit after.json --top 12 --out after.kml        # Google Earth; or after.geojson for QGIS and web maps
+```
+
+<p align="center"><img src="../../docs/cases/desert/05-export-qgis.jpg" width="820" alt="after.geojson in QGIS: the 12 sites across Qinghai ranked by skyline error, the true site first at 6.2 px; right, its view wedge on satellite imagery"></p>
+<p align="center"><sub>`after.geojson` in QGIS. Left: the 12 sites ranked by skyline error, the true site (red) first. Right: its camera and view wedge. Map © OpenStreetMap contributors; imagery © Esri, Maxar, Earthstar Geographics.</sub></p>
+
 ## Why this is the reference for core changes
 
 The skill was stuck on this photo: the top 25 sites in Qinghai scored between 9.6 and 11.7 px. The fix is not specific to this desert; any handheld photo can be tilted. The roll is capped (`--roll-max`, default 1°) so that a wrong site can't improve its score by tilting the image, and `--roll-max 0` gives the old output value for value. With the fix, the same photo and the same sites, the true site separates from the rest.
