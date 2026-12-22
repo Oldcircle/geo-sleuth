@@ -350,9 +350,9 @@ def frame_predict(cam: tuple[float, float], heading: float, hfov: float, width_p
         if abs(rel) < 90:
             x = width_px / 2 + f * math.tan(math.radians(rel))
             row["px"] = round(x)
-            lo = width_px / 2 + f * math.tan(math.radians(rel - half_w))
-            hi = width_px / 2 + f * math.tan(math.radians(rel + half_w))
-            row["in_frame"] = "full" if lo >= 0 and hi <= width_px else ("partial" if hi >= 0 and lo <= width_px else "out")
+            half_fov = hfov / 2
+            lo_ang, hi_ang = rel - half_w, rel + half_w
+            row["in_frame"] = "full" if lo_ang >= -half_fov and hi_ang <= half_fov else ("partial" if hi_ang >= -half_fov and lo_ang <= half_fov else "out")
         else:
             row["px"], row["in_frame"] = None, "behind"
         if "h" in p and dist > 0:
