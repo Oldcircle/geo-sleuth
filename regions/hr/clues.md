@@ -14,7 +14,7 @@ Entries use the shared format (`references/clues/README.md`). Only clues whose "
 ### Landline area code on signs and vehicles
 - Look for: a fixed-line number on a shop sign, awning, delivery van or banner: `01 234 5678` (Zagreb), `021 123 456` (Split), `051 123 456` (Rijeka), or with the country code `+385 21 …`
 - Points to: the county of the landline: 01x Zagreb (11–19), 020 Dubrovnik-Neretva, 021 Split-Dalmatia, 022 Šibenik-Knin, 023 Zadar, 031 Osijek-Baranja, 032 Vukovar-Syrmia, 033 Virovitica-Podravina, 034 Požega-Slavonia, 035 Brod-Posavina, 040 Međimurje, 042 Varaždin, 043 Bjelovar-Bilogora, 044 Sisak-Moslavina, 047 Karlovac, 048 Koprivnica-Križevci, 049 Krapina-Zagorje, 051 Primorje-Gorski Kotar (Rijeka), 052 Istria, 053 Lika-Senj
-- Strength: medium (a shop's own landline is usually local)
+- Strength: medium (single source; a shop's own landline is usually local)
 - Counterexamples: most numbers on signs are mobile (091, 092, 095, 0976/0977, 098, 099) and say nothing about the region; toll-free (0800, 0801) and value-added (060, 061, 064, 065, 069, 072, 074–077) numbers are nationwide; a chain's sign may show its head-office number
 - Sources: en.wikipedia "Telephone numbers in Croatia", section "List of area codes", https://en.wikipedia.org/wiki/Telephone_numbers_in_Croatia
 
