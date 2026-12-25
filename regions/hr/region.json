@@ -1,8 +1,0 @@
-{
- "code": "HR",
- "name": "Croatia",
- "names": ["Croatia", "Hrvatska", "Republic of Croatia", "Republika Hrvatska", "克罗地亚"],
- "status": "community",
- "maintainers": ["@LuanJiangXing"],
- "docs": ["clues.md"]
-}
