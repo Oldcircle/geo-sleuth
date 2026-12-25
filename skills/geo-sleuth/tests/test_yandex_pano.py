@@ -139,7 +139,50 @@ class YandexPanoTests(unittest.TestCase):
         self.assertEqual(yandex_pano.pick_zoom(640, 90), 3)    # old default kept
         self.assertEqual(yandex_pano.pick_zoom(1280, 90), 2)   # old ">800 px" choice kept
         self.assertEqual(yandex_pano.pick_zoom(640, 60), 2)
-        self.assertEqual(yandex_pano.pick_zoom(1280, 34), 0)   # telephoto-like view gets full resolution
+        self.assertEqual(yandex_pano.pick_zoom(640, 30), 1)
+        self.assertEqual(yandex_pano.pick_zoom(1280, 34), 1)   # telephoto-like view: never finer than level 1
+        self.assertEqual(yandex_pano.pick_zoom(640, 5), 1)
+
+    def _render_narrow(self, zooms, fail_levels=()):
+        """Render a 20 deg view (which asks for level 1); return the image, requested levels and cached panoramas."""
+        panoid = "1487010902_804195183_23_1570679630"
+        meta = {"id": panoid, "image_id": "img", "lat": 41.311031, "lon": 69.279628, "heading": 0.0, "pitch": 33.75,
+                "tile_width": 256, "tile_height": 256, "zooms": zooms}
+        buf = io.BytesIO()
+        Image.effect_noise((256, 256), 50).convert("RGB").save(buf, format="JPEG")
+        levels = []
+
+        def fake_get(url, **kwargs):
+            level = int(url.rsplit("/", 1)[-1].split(".")[0])
+            levels.append(level)
+            if level in fail_levels:
+                raise OSError("404")
+            return buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                patch.object(yandex_pano, "get_meta_by_id", return_value=meta), \
+                patch.object(yandex_pano, "_get", side_effect=fake_get):
+            im = yandex_pano.render(panoid, heading=0, fov=20, cache=Path(tmpdir))
+            cached = sorted(p.name for p in Path(tmpdir).glob("pano_*"))
+        return im, set(levels), cached
+
+    def test_render_skips_levels_missing_from_metadata(self):
+        for zooms in ([{"level": 3, "width": 512, "height": 160}], []):
+            with self.subTest(zooms=zooms):
+                im, levels, cached = self._render_narrow(zooms)
+                self.assertIsNotNone(im)
+                self.assertEqual(levels, {3})
+                self.assertEqual(len(cached), 1)
+                self.assertIn("_z3_", cached[0])
+
+    def test_render_falls_back_when_tiles_are_missing(self):
+        zooms = [{"level": 0, "width": 4096, "height": 1280}, {"level": 1, "width": 2048, "height": 640},
+                 {"level": 2, "width": 1024, "height": 320}, {"level": 3, "width": 512, "height": 160}]
+        im, levels, cached = self._render_narrow(zooms, fail_levels={1})
+        self.assertIsNotNone(im)
+        self.assertEqual(levels, {1, 2})  # level 0 is never requested, level 3 is not needed
+        self.assertEqual(len(cached), 1)
+        self.assertIn("_z2_", cached[0])
 
     def test_match_overlay_support(self):
         # yandex has no default logo box overlay

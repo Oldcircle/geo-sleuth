@@ -254,14 +254,16 @@ def strip_top_row(width: int, strip_h: int, pitch: float | None) -> int:
     return max(0, min(sphere_h - strip_h, top))
 
 
-# Nominal equirect widths per zoom level (Yandex level 0 varies between ~11500 and ~19000 px by camera).
-NOMINAL_ZOOMS = ((3, 1792), (2, 3584), (1, 7168), (0, 11520))
+# Nominal equirect widths per zoom level. Level 0 (up to ~19000 px wide) is left out on purpose: it takes about
+# 2000 tiles and 0.5 GB of memory per panorama, and the stitched sphere can exceed Pillow's decompression limit
+# when it is read back from the cache.
+NOMINAL_ZOOMS = ((3, 1792), (2, 3584), (1, 7168))
 
 
 def pick_zoom(w: int, fov: float, zooms=NOMINAL_ZOOMS) -> int:
     """Coarsest zoom level that still gives about 0.65x the pixels per degree a w-pixel, fov-degree view needs.
     640 px at 90 deg stays on level 3 and anything wider than 800 px at 90 deg on level 2 (the old fixed choice);
-    narrower fields of view (telephoto photos) get the finer levels instead of an upsampled blur."""
+    narrower fields of view (telephoto photos) get finer levels, down to level 1."""
     need = 0.65 * w / max(float(fov), 1.0)
     ok = [lv for lv, width in zooms if width / 360.0 >= need]
     return max(ok) if ok else min(lv for lv, _ in zooms)
@@ -306,6 +308,9 @@ def get_equirectangular(panoid: str, zoom: int = 3, cache: Path | None = None,
         full_w, full_h = zoom_info["width"], zoom_info["height"]
         cols = math.ceil(full_w / tile_w)
         rows = math.ceil(full_h / tile_h)
+    elif zoom != 3:
+        # The guessed grid below only fits level 3; on a finer level it would pass a corner off as the whole sphere.
+        return None
     else:
         cols = 7
         rows = 3
@@ -427,7 +432,7 @@ def render(pid: str, heading: float, pitch: float = 0, fov: float = 90,
 
     try:
         res = None
-        # Some panoramas list level 0 but do not serve every tile of it: fall back to coarser levels.
+        # A level may be missing from the metadata or not serve every tile: fall back to coarser levels.
         for zoom in range(pick_zoom(w, fov), 4):
             res = get_equirectangular(pid, zoom=zoom, cache=cdir, proxy=proxy)
             if res is not None:
