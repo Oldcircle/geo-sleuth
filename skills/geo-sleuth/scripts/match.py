@@ -58,12 +58,12 @@ MODELS = {"dino": "facebook/dinov2-small", "clip": "openai/clip-vit-base-patch32
 PANOS_DEFAULTS = {
     "baidu": {"pitch": 10.0, "fov": 80.0},
     "gsv": {"pitch": 10.0, "fov": 80.0},
-    "yandex": {"pitch": -8.0, "fov": 90.0},
+    "yandex": {"pitch": 0.0, "fov": 90.0},
 }
 PROVIDER_DEFAULTS = {
     "baidu": {"pitch": 10.0, "fov": 80.0},
     "gsv": {"pitch": 0.0, "fov": 90.0},
-    "yandex": {"pitch": -8.0, "fov": 90.0},
+    "yandex": {"pitch": 0.0, "fov": 90.0},
 }
 
 
@@ -469,7 +469,7 @@ def main() -> None:
     r.add_argument("--offset", type=float, default=0)
     r.add_argument("--within", help="lat,lon,radius in meters")
     r.add_argument("--spread", type=float, help="thinning spacing in meters")
-    r.add_argument("--pitch", type=float, default=None, help="pitch angle (defaults: Baidu 10, GSV 0, Yandex -8)")
+    r.add_argument("--pitch", type=float, default=None, help="pitch angle (defaults: Baidu 10, GSV 0, Yandex 0)")
     r.add_argument("--fov", type=float, default=None, help="horizontal field of view (defaults: Baidu 80, GSV 90, Yandex 90)")
     r.add_argument("--max-candidates", type=int, default=400)
     r.add_argument("--method", choices=["dino", "clip", "both"], default="dino")

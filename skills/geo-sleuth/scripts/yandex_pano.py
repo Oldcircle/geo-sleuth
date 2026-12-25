@@ -237,11 +237,41 @@ def _save_cached_meta(path: Path, panoid: str, meta: dict) -> None:
         pass
 
 
+# Bumped when the stitched sphere layout changes, so panoramas and renders cached by an older version
+# (strip centred on the horizon) are not reused.
+LAYOUT = "v2"
+
+
+def strip_top_row(width: int, strip_h: int, pitch: float | None) -> int:
+    """Row of a width x width/2 sphere where the strip's first row goes: its middle row sits at elevation `pitch`."""
+    sphere_h = width // 2
+    ppd = width / 360.0
+    try:
+        p = float(pitch) if pitch is not None else 0.0
+    except (TypeError, ValueError):
+        p = 0.0
+    top = int(round((90.0 - p) * ppd - strip_h / 2.0))
+    return max(0, min(sphere_h - strip_h, top))
+
+
+# Nominal equirect widths per zoom level (Yandex level 0 varies between ~11500 and ~19000 px by camera).
+NOMINAL_ZOOMS = ((3, 1792), (2, 3584), (1, 7168), (0, 11520))
+
+
+def pick_zoom(w: int, fov: float, zooms=NOMINAL_ZOOMS) -> int:
+    """Coarsest zoom level that still gives about 0.65x the pixels per degree a w-pixel, fov-degree view needs.
+    640 px at 90 deg stays on level 3 and anything wider than 800 px at 90 deg on level 2 (the old fixed choice);
+    narrower fields of view (telephoto photos) get the finer levels instead of an upsampled blur."""
+    need = 0.65 * w / max(float(fov), 1.0)
+    ok = [lv for lv, width in zooms if width / 360.0 >= need]
+    return max(ok) if ok else min(lv for lv, _ in zooms)
+
+
 def get_equirectangular(panoid: str, zoom: int = 3, cache: Path | None = None,
                         proxy: str | None = None) -> tuple[np.ndarray, dict] | None:
     """Fetch tiles and stitch into an equirectangular panorama image (numpy array)."""
     cdir = cache or CACHE_DIR
-    cache_pano = cdir / f"pano_{panoid}_z{zoom}.jpg"
+    cache_pano = cdir / f"pano_{panoid}_z{zoom}_{LAYOUT}.jpg"
     cache_meta = cdir / f"meta_{panoid}.json"
     if cache_pano.exists() and cache_pano.stat().st_size > 5000:
         arr = None
@@ -298,11 +328,14 @@ def get_equirectangular(panoid: str, zoom: int = 3, cache: Path | None = None,
     if full_w < stitched.width or full_h < stitched.height:
         stitched = stitched.crop((0, 0, full_w, full_h))
 
-    # Canonical 2:1 equirectangular sphere padding (360x180 deg)
+    # Canonical 2:1 equirectangular sphere padding (360x180 deg). Yandex strips are not centred on the
+    # horizon: the metadata pitch (EquirectangularProjection.Origin[1]) is the elevation of the strip's middle
+    # row. Every capture type seen so far has pitch = 90 - span/2, i.e. the strip starts at the zenith and is
+    # cut off below the horizon; centring it instead made every render look ~20-28 deg too high.
     sphere_h = stitched.width // 2
     if stitched.height < sphere_h:
         canonical = Image.new("RGB", (stitched.width, sphere_h), "black")
-        canonical.paste(stitched, (0, (sphere_h - stitched.height) // 2))
+        canonical.paste(stitched, (0, strip_top_row(stitched.width, stitched.height, meta.get("pitch"))))
     else:
         canonical = stitched
 
@@ -378,12 +411,12 @@ def project_perspective(pano: np.ndarray, heading_deg: float, pitch_deg: float,
         return Image.fromarray(out)
 
 
-def render(pid: str, heading: float, pitch: float = -8, fov: float = 90,
+def render(pid: str, heading: float, pitch: float = 0, fov: float = 90,
            w: int = 640, h: int = 480, cache: Path | None = None,
            proxy: str | None = None) -> Image.Image | None:
     """Render a perspective view at a given compass heading."""
     cdir = cache or CACHE_DIR
-    key = f"{pid}_{heading:.0f}_{pitch:.0f}_{fov:.0f}_{w}x{h}.jpg"
+    key = f"{pid}_{heading:.0f}_{pitch:.0f}_{fov:.0f}_{w}x{h}_{LAYOUT}.jpg"
     out_file = cdir / key
 
     if out_file.exists() and out_file.stat().st_size > 2000:
@@ -392,9 +425,13 @@ def render(pid: str, heading: float, pitch: float = -8, fov: float = 90,
         except (OSError, ValueError):
             pass
 
-    zoom = 3 if max(w, h) <= 800 else 2
     try:
-        res = get_equirectangular(pid, zoom=zoom, cache=cdir, proxy=proxy)
+        res = None
+        # Some panoramas list level 0 but do not serve every tile of it: fall back to coarser levels.
+        for zoom in range(pick_zoom(w, fov), 4):
+            res = get_equirectangular(pid, zoom=zoom, cache=cdir, proxy=proxy)
+            if res is not None:
+                break
         if res is None:
             return None
         pano, meta = res
@@ -429,7 +466,7 @@ def sheet(items: list[dict], out: Path, cols: int = 3, tw: int = 480, th: int = 
     """Generate a numbered contact sheet from a list of panorama perspective views."""
     cdir = cache or CACHE_DIR
     with ThreadPoolExecutor(8) as ex:
-        ims = list(ex.map(lambda it: render(it["id"], it["heading"], it.get("pitch", -8),
+        ims = list(ex.map(lambda it: render(it["id"], it["heading"], it.get("pitch", 0),
                                             it.get("fov", 90), 640, 480, cache=cdir, proxy=proxy), items))
     rows = (len(items) + cols - 1) // cols
     S = Image.new("RGB", (cols * tw, max(1, rows) * th), "black")
@@ -477,7 +514,7 @@ def main() -> None:
     p_rend = sub.add_parser("render", help="render perspective view by heading")
     p_rend.add_argument("id", help="panorama id")
     p_rend.add_argument("--heading", type=float, required=True, help="compass heading (0=North, 90=East)")
-    p_rend.add_argument("--pitch", type=float, default=-8, help="pitch angle (-90=down, 0=level, +90=up)")
+    p_rend.add_argument("--pitch", type=float, default=0, help="pitch angle (-90=down, 0=level, +90=up)")
     p_rend.add_argument("--fov", type=float, default=90, help="horizontal field of view")
     p_rend.add_argument("--out", type=Path, default=Path("render.jpg"), help="output image path")
     common(p_rend)
@@ -488,7 +525,7 @@ def main() -> None:
     p_sheet.add_argument("--ids", help="comma-separated panorama IDs")
     p_sheet.add_argument("--heading", type=float, help="fixed heading for all points")
     p_sheet.add_argument("--headings", help="comma-separated headings (e.g. 0,60,120,180,240,300)")
-    p_sheet.add_argument("--pitch", type=float, default=-8, help="pitch angle (-90=down, 0=level, +90=up)")
+    p_sheet.add_argument("--pitch", type=float, default=0, help="pitch angle (-90=down, 0=level, +90=up)")
     p_sheet.add_argument("--fov", type=float, default=90, help="horizontal field of view")
     p_sheet.add_argument("--toward", help="lat,lon target point every panorama will face")
     p_sheet.add_argument("--offset", type=float, default=0, help="heading offset added to --toward")

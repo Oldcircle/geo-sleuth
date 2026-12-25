@@ -106,6 +106,41 @@ class YandexPanoTests(unittest.TestCase):
         arr_south = np.array(im_south)
         np.testing.assert_array_equal(arr_south[50, 50], [0, 0, 255])
 
+    def test_strip_top_row_follows_meta_pitch(self):
+        # 17664 x 6400 strip (130.43 deg) with meta pitch 24.78, as on 2014 captures -> strip starts at the zenith
+        self.assertEqual(yandex_pano.strip_top_row(17664, 6400, 24.7826), 0)
+        # pitch 0 keeps the old behaviour: strip centred on the horizon
+        self.assertEqual(yandex_pano.strip_top_row(17664, 6400, 0.0), (8832 - 6400) // 2)
+        self.assertEqual(yandex_pano.strip_top_row(17664, 6400, None), (8832 - 6400) // 2)
+        # clamped inside the sphere
+        self.assertEqual(yandex_pano.strip_top_row(17664, 6400, 80.0), 0)
+        self.assertEqual(yandex_pano.strip_top_row(17664, 6400, -80.0), 8832 - 6400)
+
+    def test_render_puts_horizon_where_meta_pitch_says(self):
+        # 512 px wide sphere (1.422 px/deg); 160-row strip from the zenith down to -22.5 deg, meta pitch 33.75.
+        # Rows above the horizon (strip rows 0..127) are red, below it blue.
+        panoid = "1487010902_804195183_23_1570679630"
+        meta = {"id": panoid, "image_id": "img", "lat": 41.311031, "lon": 69.279628, "heading": 0.0, "pitch": 33.75,
+                "tile_width": 256, "tile_height": 256, "zooms": [{"level": 3, "width": 512, "height": 160}]}
+        tile = np.zeros((256, 256, 3), dtype=np.uint8)
+        tile[:128] = [220, 20, 20]
+        tile[128:] = [20, 20, 220]
+        buf = io.BytesIO()
+        Image.fromarray(tile).save(buf, format="PNG")
+        with tempfile.TemporaryDirectory() as tmpdir, \
+                patch.object(yandex_pano, "get_meta_by_id", return_value=meta), \
+                patch.object(yandex_pano, "_get", return_value=buf.getvalue()):
+            up = np.array(yandex_pano.render(panoid, heading=0, pitch=5, fov=20, w=64, h=64, cache=Path(tmpdir)))
+            down = np.array(yandex_pano.render(panoid, heading=0, pitch=-5, fov=20, w=64, h=64, cache=Path(tmpdir)))
+        self.assertGreater(int(up[32, 32, 0]), 150)    # 5 deg up: sky side (red)
+        self.assertGreater(int(down[32, 32, 2]), 150)  # 5 deg down: below the horizon (blue); centring put red here
+
+    def test_pick_zoom_by_angular_resolution(self):
+        self.assertEqual(yandex_pano.pick_zoom(640, 90), 3)    # old default kept
+        self.assertEqual(yandex_pano.pick_zoom(1280, 90), 2)   # old ">800 px" choice kept
+        self.assertEqual(yandex_pano.pick_zoom(640, 60), 2)
+        self.assertEqual(yandex_pano.pick_zoom(1280, 34), 0)   # telephoto-like view gets full resolution
+
     def test_match_overlay_support(self):
         # yandex has no default logo box overlay
         self.assertIsNone(match._overlay("yandex"))
@@ -178,7 +213,7 @@ class YandexPanoTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmpdir:
             cache_dir = Path(tmpdir)
-            cache_pano = cache_dir / f"pano_{panoid}_z3.jpg"
+            cache_pano = cache_dir / f"pano_{panoid}_z3_{yandex_pano.LAYOUT}.jpg"
             Image.fromarray(pano).save(cache_pano, quality=92)
             self.assertGreater(cache_pano.stat().st_size, 5000)
 

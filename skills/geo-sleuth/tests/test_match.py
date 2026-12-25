@@ -132,7 +132,7 @@ class ProviderDefaultsTests(unittest.TestCase):
             args = mock_y.call_args[0]
             self.assertEqual(args[0], "pano_test")
             self.assertEqual(args[1], 90.0)
-            self.assertEqual(args[2], -8.0)
+            self.assertEqual(args[2], 0.0)
             self.assertEqual(args[3], 90.0)
 
     def test_explicit_flags_override_provider_defaults(self):
@@ -213,9 +213,9 @@ class ProviderDefaultsTests(unittest.TestCase):
                 items, ims = match._load_candidates(args_yandex)
                 mock_y.assert_called_once()
                 args = mock_y.call_args[0]
-                self.assertEqual(args[2], -8.0)
+                self.assertEqual(args[2], 0.0)
                 self.assertEqual(args[3], 90.0)
-                self.assertEqual(items[0]["pitch"], -8.0)
+                self.assertEqual(items[0]["pitch"], 0.0)
                 self.assertEqual(items[0]["fov"], 90.0)
 
     def test_load_candidates_panos_headings_omitted_scoped_to_yandex(self):
